@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>AINCRAD 3D — Living Frontier</title>
+    <style>
+        * {
+            box-sizing: border-box
+        }
+
+        body {
+            margin: 0;
+            background: #080e1c;
+            color: #f5e8cf;
+            font-family: system-ui, Segoe UI, sans-serif;
+            overflow: hidden
+        }
+
+        canvas {
+            width: 100vw;
+            height: 100vh;
+            display: block
+        }
+
+        #hud {
+            position: fixed;
+            top: 16px;
+            left: 16px;
+            background: #071323dc;
+            border: 1px solid #9d8155;
+            padding: 15px;
+            border-radius: 12px;
+            min-width: 225px;
+            pointer-events: none
+        }
+
+        h1 {
+            font-size: 19px;
+            letter-spacing: 3px;
+            margin: 0;
+            color: #e6c58d
+        }
+
+        small {
+            color: #b7c8d8
+        }
+
+        #stats {
+            font-size: 13px;
+            line-height: 1.8;
+            margin-top: 8px
+        }
+
+        #help {
+            position: fixed;
+            bottom: 16px;
+            left: 16px;
+            background: #071323dd;
+            padding: 10px 14px;
+            border-radius: 9px;
+            font-size: 12px;
+            color: #d9e5ed
+        }
+
+        #note {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #152638ed;
+            border: 1px solid #d1ad73;
+            border-radius: 10px;
+            padding: 12px;
+            max-width: 70vw;
+            text-align: center;
+            display: none
+        }
+
+        #panel {
+            position: fixed;
+            right: 16px;
+            top: 16px;
+            width: min(330px, 40vw);
+            background: #071323e9;
+            border: 1px solid #967d59;
+            border-radius: 12px;
+            padding: 15px;
+            max-height: 85vh;
+            overflow: auto
+        }
+
+        button {
+            border: 1px solid #a99268;
+            background: #283b4e;
+            color: #fff0d4;
+            padding: 8px 11px;
+            border-radius: 7px;
+            cursor: pointer;
+            margin: 3px
+        }
+
+        button:hover {
+            background: #425b70
+        }
+
+        #dialog {
+            font-size: 13px;
+            line-height: 1.55
+        }
+
+        #touch {
+            position: fixed;
+            bottom: 70px;
+            right: 15px;
+            display: none
+        }
+
+        #touch button {
+            font-size: 19px;
+            min-width: 42px
+        }
+
+        @media(pointer:coarse) {
+            #touch {
+                display: block
+            }
+
+            #help {
+                max-width: 60vw
+            }
+
+            #panel {
+                width: min(300px, 53vw)
+            }
+        }
+
+        #error {
+            position: fixed;
+            inset: 0;
+            background: #151e30;
+            color: white;
+            display: none;
+            padding: 30px
+        }
+    </style>
+</head>
+
+<body><canvas id="game"></canvas>
+    <div id="hud">
+        <h1>AINCRAD <small>3D</small></h1><small>FLOOR 01 · LIVING FRONTIER</small>
+        <div id="stats"></div>
+    </div>
+    <div id="panel"><b id="where">The First Village</b>
+        <div id="dialog">Explore the island. Talk to villagers, gather supplies, craft goods, and uncover the Sky Gate's
+            secret.</div>
+        <div id="actions"></div>
+        <hr style="border-color:#526070"><button onclick="save()">Save</button><button onclick="resetGame()">New
+            game</button><button onclick="cameraMode()">Switch camera</button>
+    </div>
+    <div id="help">WASD / arrows move · Mouse drag rotate camera · E interact · Space attack · 1 eat bread · Esc close
+        dialogue</div>
+    <div id="note"></div>
+    <div id="touch">
+        <div style="text-align:center"><button data-k="w">▲</button></div>
+        <div><button data-k="a">◀</button><button data-k="s">▼</button><button data-k="d">▶</button><button
+                onclick="interact()">E</button><button onclick="attack()">⚔</button></div>
+    </div>
+    <div id="error">WebGL is unavailable in this browser. Try Chrome, Firefox or Edge with hardware acceleration
+        enabled.</div>
+    <script>
+        'use strict';
+        const canvas = document.getElementById('game'), gl = canvas.getContext('webgl', {antialias: true, alpha: false}); if (!gl) {document.getElementById('error').style.display = 'block'; throw Error('WebGL unavailable')}
+        const vs = `attribute vec3 p;attribute vec3 col;uniform mat4 mvp;varying vec3 v;void main(){gl_Position=mvp*vec4(p,1.);v=col;}`;
+        const fs = `precision mediump float;varying vec3 v;uniform float shade;void main(){gl_FragColor=vec4(v*shade,1.);}`;
+        function shader(type, src) {let s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s)); return s}
+        let prog = gl.createProgram(); gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog); gl.useProgram(prog); let pa = gl.getAttribLocation(prog, 'p'), ca = gl.getAttribLocation(prog, 'col'), mu = gl.getUniformLocation(prog, 'mvp'), su = gl.getUniformLocation(prog, 'shade'); gl.enable(gl.DEPTH_TEST); gl.clearColor(.42, .67, .83, 1);
+        function geometry(verts, faces, colors) {let out = [], cs = []; faces.forEach((f, i) => {for (let k = 1; k < f.length - 1; k++)for (let ix of [f[0], f[k], f[k + 1]]) {out.push(...verts[ix]); cs.push(...colors[i % colors.length])} }); let b = gl.createBuffer(), c = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(out), gl.STATIC_DRAW); gl.bindBuffer(gl.ARRAY_BUFFER, c); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cs), gl.STATIC_DRAW); return {b, c, n: out.length / 3}}
+        const cube = geometry([[-.5, 0, -.5], [.5, 0, -.5], [.5, 1, -.5], [-.5, 1, -.5], [-.5, 0, .5], [.5, 0, .5], [.5, 1, .5], [-.5, 1, .5]], [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7], [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]], [[.77, .68, .53], [.65, .58, .46], [.55, .48, .4], [.72, .63, .49], [.9, .78, .59], [.45, .41, .35]]);
+        const roof = geometry([[-.6, 0, -.6], [.6, 0, -.6], [.6, 0, .6], [-.6, 0, .6], [0, .8, 0]], [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]], [[.51, .21, .19], [.64, .28, .23], [.49, .18, .2], [.72, .32, .25]]);
+        const cone = geometry([[0, 1, 0], ...Array.from({length: 9}, (_, i) => [Math.cos(i * Math.PI / 4) * .5, 0, Math.sin(i * Math.PI / 4) * .5])], Array.from({length: 8}, (_, i) => [0, i + 1, i + 2]), [[.12, .36, .25], [.17, .45, .28], [.09, .29, .22]]);
+        const ground = geometry([[-.5, 0, -.5], [.5, 0, -.5], [.5, 0, .5], [-.5, 0, .5]], [[0, 3, 2, 1]], [[.34, .57, .34]]);
+        const crystal = geometry([[0, 1, 0], [-.4, .45, 0], [0, .45, -.4], [.4, .45, 0], [0, .45, .4], [0, 0, 0]], [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1], [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4]], [[.25, .86, .98], [.37, .65, 1], [.68, .89, 1]]);
+        function mul(a, b) {let r = new Float32Array(16); for (let j = 0; j < 4; j++)for (let i = 0; i < 4; i++)for (let k = 0; k < 4; k++)r[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return r} function model(x, y, z, sx, sy, sz, rot = 0) {let c = Math.cos(rot), s = Math.sin(rot); return new Float32Array([c * sx, 0, -s * sx, 0, 0, sy, 0, 0, s * sz, 0, c * sz, 0, x, y, z, 1])} function perspective(fov, aspect, n, f) {let q = 1 / Math.tan(fov / 2); return new Float32Array([q / aspect, 0, 0, 0, 0, q, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0])} function look(eye, target) {let z = norm(sub(eye, target)), x = norm(cross([0, 1, 0], z)), y = cross(z, x); return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1])} function sub(a, b) {return a.map((v, i) => v - b[i])} function dot(a, b) {return a.reduce((s, v, i) => s + v * b[i], 0)} function cross(a, b) {return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]} function norm(v) {let l = Math.hypot(...v) || 1; return v.map(x => x / l)}
+        let vp; function draw(mesh, x, y, z, sx = 1, sy = 1, sz = 1, rot = 0, shade = 1) {gl.uniformMatrix4fv(mu, false, mul(vp, model(x, y, z, sx, sy, sz, rot))); gl.uniform1f(su, shade); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.b); gl.vertexAttribPointer(pa, 3, gl.FLOAT, false, 0, 0); gl.enableVertexAttribArray(pa); gl.bindBuffer(gl.ARRAY_BUFFER, mesh.c); gl.vertexAttribPointer(ca, 3, gl.FLOAT, false, 0, 0); gl.enableVertexAttribArray(ca); gl.drawArrays(gl.TRIANGLES, 0, mesh.n)}
+        const npc = [{name: 'Mira the Blacksmith', x: -6, z: -2, type: 'smith', text: 'Bring me iron and wood. A strong blade takes patience.'}, {name: 'Elin the Baker', x: 5, z: -2, type: 'baker', text: 'The village lives on warm bread and good company.'}, {name: 'Taro the Merchant', x: 5, z: 5, type: 'merchant', text: 'Buy low, sell wisely. Trade keeps our world alive.'}, {name: 'Lyra the Cartographer', x: -5, z: 6, type: 'explorer', text: 'The Sky Gate wakes when three memory shards are recovered.'}, {name: 'Elder Rowan', x: 0, z: -7, type: 'elder', text: 'You are free to choose your own life here. The gate is only one possible path.'}];
+        const nodes = [{x: -13, z: 2, type: 'wood'}, {x: -15, z: -8, type: 'wood'}, {x: 14, z: -7, type: 'wood'}, {x: 10, z: 13, type: 'wood'}, {x: -17, z: 13, type: 'iron'}, {x: 16, z: 13, type: 'iron'}, {x: 18, z: -14, type: 'iron'}, {x: -12, z: -16, type: 'wheat'}, {x: 11, z: -17, type: 'wheat'}, {x: 1, z: 15, type: 'wheat'}, {x: -21, z: -18, type: 'shard'}, {x: 22, z: 15, type: 'shard'}, {x: -21, z: 20, type: 'shard'}];
+        const monsters = [{x: -19, z: 0, hp: 3}, {x: 18, z: 19, hp: 3}, {x: -13, z: 20, hp: 3}]; let defaults = {x: 0, z: 0, hp: 100, gold: 35, xp: 0, level: 1, rep: 0, wood: 0, iron: 0, wheat: 0, bread: 1, sword: 0, shard: 0, profession: 'Wayfarer', gate: false, harvested: [], defeated: []}; let state; try {state = {...defaults, ...JSON.parse(localStorage.getItem('aincrad3d') || '{}')}} catch {state = {...defaults}} let keys = {}, yaw = .6, zoom = 15, last = 0, firstPerson = false, dialogOpen = false; const dist = (a, b) => Math.hypot(state.x - a.x, state.z - a.z); function note(s) {let el = document.getElementById('note'); el.textContent = s; el.style.display = 'block'; clearTimeout(note.t); note.t = setTimeout(() => el.style.display = 'none', 2400)} function save() {try {localStorage.setItem('aincrad3d', JSON.stringify(state)); note('Progress saved on this device.')} catch {note('Could not save in this browser.')} } function resetGame() {if (confirm('Start a new adventure? This erases the local save.')) {state = {...defaults, harvested: [], defeated: []}; save(); refresh()} } function gain(x) {state.xp += x; if (state.xp >= state.level * 35) {state.xp -= state.level * 35; state.level++; state.hp = 100; note('Level up! Level ' + state.level)} } function refresh() {document.getElementById('stats').innerHTML = `❤️ HP ${state.hp}/100 · ⭐ Level ${state.level}<br>🪙 Gold ${state.gold} · ✨ XP ${state.xp}<br>🏅 Reputation ${state.rep} · ${state.profession}<br>🪵 Wood ${state.wood} · ⛏ Iron ${state.iron}<br>🌾 Wheat ${state.wheat} · 🍞 Bread ${state.bread}<br>⚔ Swords ${state.sword} · 💎 Shards ${state.shard}/3`;}
+        function buttons(items) {document.getElementById('actions').innerHTML = ''; for (let [label, fn] of items) {let b = document.createElement('button'); b.textContent = label; b.onclick = fn; document.getElementById('actions').append(b)} } function message(title, desc, items = []) {document.getElementById('where').textContent = title; document.getElementById('dialog').textContent = desc; buttons(items); dialogOpen = true} function done(text) {note(text); refresh(); save()}
+        function interact() {let nearest = null, d = 3.3; for (let n of npc) {let t = dist(n); if (t < d) {nearest = n; d = t} } for (let i = 0; i < nodes.length; i++) {let n = nodes[i]; if (state.harvested.includes(i)) continue; let t = dist(n); if (t < d) {nearest = {...n, node: i}; d = t} } let gate = {x: 0, z: 24}; if (dist(gate) < 3.7) {if (state.shard >= 3) {state.gate = true; state.rep += 10; gain(50); done('The Sky Gate awakens! Floor 01 complete.'); message('Sky Gate awakened', 'You have restored the three memories. The next floor awaits a future update.')} else message('Sky Gate', 'The ancient gate requires three memory shards. Explore the edges of the island.'); return } if (!nearest) {message('The First Village', 'Explore the island and approach a villager or resource. You can choose any profession.'); return } if (nearest.node !== undefined) {state.harvested.push(nearest.node); state[nearest.type]++; state.rep++; gain(5); done('Collected ' + nearest.type + '!'); return } let n = nearest; if (n.type === 'smith') message(n.name, n.text, [['Become Blacksmith', () => {state.profession = 'Blacksmith'; done('You are now a Blacksmith!')}], ['Forge sword · 2 iron + 1 wood', () => {if (state.iron >= 2 && state.wood >= 1) {state.iron -= 2; state.wood--; state.sword++; state.rep += 4; gain(12); done('Sword forged!')} else note('Need 2 iron and 1 wood.')}], ['Sell sword · 28 gold', () => {if (state.sword) {state.sword--; state.gold += 28; state.rep += 2; done('Sword sold!')} else note('No swords to sell.')}]]); else if (n.type === 'baker') message(n.name, n.text, [['Become Baker', () => {state.profession = 'Baker'; done('You are now a Baker!')}], ['Bake bread · 2 wheat', () => {if (state.wheat >= 2) {state.wheat -= 2; state.bread += 2; state.rep += 2; gain(8); done('Baked two loaves!')} else note('Need 2 wheat.')}], ['Sell bread · 8 gold', () => {if (state.bread) {state.bread--; state.gold += 8; done('Bread sold!')} else note('No bread.')}]]); else if (n.type === 'merchant') message(n.name, n.text, [['Become Merchant', () => {state.profession = 'Merchant'; done('You are now a Merchant!')}], ['Buy iron · 9 gold', () => buy('iron', 9)], ['Buy wheat · 5 gold', () => buy('wheat', 5)], ['Buy wood · 6 gold', () => buy('wood', 6)], ['Sell iron · 6 gold', () => sell('iron', 6)], ['Sell wood · 4 gold', () => sell('wood', 4)]]); else if (n.type === 'explorer') message(n.name, n.text, [['Become Explorer', () => {state.profession = 'Explorer'; done('You are now an Explorer!')}], ['Ask about the gate', () => message('The Sky Gate', 'Find three blue crystals at the island edges, then travel north to the gate.')]]); else message(n.name, n.text, [['Become Adventurer', () => {state.profession = 'Adventurer'; done('You are now an Adventurer!')}], ['Rest · 5 gold', () => {if (state.gold >= 5) {state.gold -= 5; state.hp = 100; done('Fully rested!')} else note('Not enough gold.')}]]); refresh()}
+        function buy(item, cost) {if (state.gold < cost) return note('Not enough gold.'); state.gold -= cost; state[item]++; done('Bought ' + item)} function sell(item, price) {if (!state[item]) return note('None to sell.'); state[item]--; state.gold += price; done('Sold ' + item)} function attack() {let found = false; monsters.forEach((m, i) => {if (state.defeated.includes(i) || dist(m) > 3.3) return; found = true; m.hp -= state.sword ? 2 : 1; if (m.hp <= 0) {state.defeated.push(i); state.gold += 12; state.rep += 3; gain(18); done('Shadow beast defeated! +12 gold')} else {state.hp = Math.max(1, state.hp - 8); note('Hit! The beast strikes back (-8 HP).'); refresh()} }); if (!found) note('No enemies in sword range.')} function cameraMode() {firstPerson = !firstPerson; note(firstPerson ? 'First-person camera' : 'Third-person camera')} function eat() {if (state.bread > 0) {state.bread--; state.hp = Math.min(100, state.hp + 30); done('Ate bread (+30 HP)')} else note('No bread left.')}
+        window.addEventListener('keydown', e => {let k = e.key.toLowerCase(); keys[k] = true; if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault(); if (e.repeat) return; if (k === 'e') interact(); if (k === ' ') attack(); if (k === '1') eat(); if (k === 'escape') message('The First Village', 'Choose your own life. Explore, trade, craft, or follow the Sky Gate mystery.')}); window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false); document.querySelectorAll('[data-k]').forEach(b => {let k = b.dataset.k; b.addEventListener('pointerdown', e => {e.preventDefault(); keys[k] = true}); for (let ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, () => keys[k] = false)}); let drag = false, lx = 0; canvas.addEventListener('pointerdown', e => {drag = true; lx = e.clientX}); window.addEventListener('pointerup', () => drag = false); canvas.addEventListener('pointermove', e => {if (drag) {yaw += (e.clientX - lx) * .006; lx = e.clientX} }); canvas.addEventListener('wheel', e => zoom = Math.max(7, Math.min(25, zoom + Math.sign(e.deltaY))), {passive: true});
+        function render(t) {
+            let dt = Math.min(.05, (t - last) / 1000 || .016); last = t; let forward = (keys.w || keys.arrowup ? 1 : 0) - (keys.s || keys.arrowdown ? 1 : 0), side = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0); let len = Math.hypot(forward, side) || 1; let dx = (Math.sin(yaw) * forward + Math.cos(yaw) * side) / len * dt * 7, dz = (Math.cos(yaw) * forward - Math.sin(yaw) * side) / len * dt * 7; state.x = Math.max(-25, Math.min(25, state.x + dx)); state.z = Math.max(-25, Math.min(26, state.z + dz)); if (canvas.width !== innerWidth * devicePixelRatio || canvas.height !== innerHeight * devicePixelRatio) {canvas.width = innerWidth * devicePixelRatio; canvas.height = innerHeight * devicePixelRatio; gl.viewport(0, 0, canvas.width, canvas.height)} gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); let eye = firstPerson ? [state.x, 2.3, state.z] : [state.x - Math.sin(yaw) * zoom, zoom * .68, state.z - Math.cos(yaw) * zoom], target = firstPerson ? [state.x + Math.sin(yaw) * 8, 1.8, state.z + Math.cos(yaw) * 8] : [state.x, 1, state.z]; vp = mul(perspective(Math.PI / 3, canvas.width / canvas.height, .1, 150), look(eye, target)); draw(ground, 0, -.3, 0, 57, 1, 57); draw(cube, 0, -3, 0, 57, 2.7, 57, 0, .55); for (let i = 0; i < 24; i++) {let a = i * 2.39996, r = 28 + Math.sin(i * 4) * 1.7; draw(cone, Math.sin(a) * r, -3.7, Math.cos(a) * r, 3, 3, 3, 0, .6)}
+            // cobblestone village plaza and roads
+            for (let x = -8; x <= 8; x += 2)for (let z = -8; z <= 8; z += 2)draw(cube, x, -.22, z, 1.85, .04, 1.85, 0, .65); draw(cube, 0, -.2, 17, 3, .06, 18, 0, .7);
+            const houses = [[-10, -5, 4, 3.4], [-10, 7, 4, 3.4], [10, -5, 4, 3.4], [10, 7, 4, 3.4], [-3, -11, 4, 3.4], [4, -11, 4, 3.4]]; for (let [x, z, w, h] of houses) {draw(cube, x, 0, z, w, h, w); draw(roof, x, h, z, w * 1.1, 2.5, w * 1.1); draw(cube, x, 0, z + w / 2 + .05, 1, 2, .12, 0, .42)}
+            for (let i = 0; i < 48; i++) {let a = i * 2.399963, r = 10 + (i % 7) * 2.3, x = Math.sin(a) * r, z = Math.cos(a) * r; if (Math.abs(x) < 11 && Math.abs(z) < 12 || Math.abs(x) > 25 || Math.abs(z) > 25) continue; draw(cube, x, 0, z, .55, 2.5, .55, 0, .66); draw(cone, x, 2, z, 3.1, 5, 3.1, 0, .95); draw(cone, x, 4, z, 2.1, 3.3, 2.1, 0, .85)}
+            for (let n of npc) {draw(cube, n.x, 0, n.z, .85, 1.45, .65, 0, n.type === 'smith' ? .67 : .9); draw(cube, n.x, 1.45, n.z, .57, .6, .58, 0, 1.1); draw(cone, n.x, 1.95, n.z, .8, .5, .8, 0, .8)} for (let i = 0; i < nodes.length; i++) {if (state.harvested.includes(i)) continue; let n = nodes[i]; if (n.type === 'wood') {draw(cube, n.x, 0, n.z, 1, 1.5, 1, 0, .6); draw(cone, n.x, 1, n.z, 2.2, 3, 2.2)} else if (n.type === 'iron') draw(crystal, n.x, 0, n.z, 1.7, 1.8, 1.7, 0, .7); else if (n.type === 'wheat') {for (let j = 0; j < 4; j++)draw(cone, n.x + (j % 2) * .45, 0, n.z + Math.floor(j / 2) * .45, .5, 1.5, .5, 0, 1.3)} else draw(crystal, n.x, .4 + Math.sin(t * .002 + i) * .18, n.z, 1.3, 2, 1.3)}
+            for (let i = 0; i < monsters.length; i++) {if (state.defeated.includes(i)) continue; let m = monsters[i]; draw(cube, m.x, .15 + Math.sin(t * .003 + i) * .12, m.z, 1.6, 1.25, 1.3, 0, .36); draw(cone, m.x, 1.2, m.z, 1.4, 1.3, 1.4, 0, .55)}
+            // glowing sky gate: pillars, arch, crystal
+            for (let x of [-2.2, 2.2]) {draw(cube, x, 0, 24, 1, 5, 1, 0, .95); draw(crystal, x, 5, 24, 1, 1.2, 1)} draw(cube, 0, 5, 24, 5.4, .8, 1.2, 0, 1.15); draw(crystal, 0, 5.7 + Math.sin(t * .002) * .2, 24, 1.3, 1.7, 1.3); if (!firstPerson) {draw(cube, state.x, 0, state.z, .72, 1.5, .65, 0, .75); draw(cube, state.x, 1.5, state.z, .58, .6, .58, 0, 1.12); draw(cone, state.x, 1.85, state.z, .75, .7, .75, 0, 1.05)} requestAnimationFrame(render)
+        } refresh(); requestAnimationFrame(render); setInterval(() => {try {localStorage.setItem('aincrad3d', JSON.stringify(state))} catch { } }, 15000);
+    </script>
+</body>
+
+</html>
